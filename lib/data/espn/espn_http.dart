@@ -66,7 +66,25 @@ class EspnHttp {
   }
 
   Future<Map<String, dynamic>> _getJsonOnce(String url) async {
-    final response = await client.get(Uri.parse(url)).timeout(timeout);
+    final abort = Completer<void>();
+    final request = http.AbortableRequest(
+      'GET',
+      Uri.parse(url),
+      abortTrigger: abort.future,
+    );
+    late final http.Response response;
+    try {
+      final responseFuture = () async {
+        final streamedResponse = await client.send(request);
+        return http.Response.fromStream(streamedResponse);
+      }();
+      response = await responseFuture.timeout(timeout);
+    } on TimeoutException {
+      // Future.timeout does not cancel its source future. Abort the HTTP
+      // request so the retry cannot leave the timed-out socket in flight.
+      if (!abort.isCompleted) abort.complete();
+      rethrow;
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw EspnRequestException(url, statusCode: response.statusCode);
     }

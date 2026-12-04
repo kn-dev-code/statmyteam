@@ -131,6 +131,39 @@ void main() {
       expect(calls, 2);
     });
 
+    test('a timeout aborts its request before retrying', () async {
+      var calls = 0;
+      final firstRequestAborted = Completer<void>();
+      final client = MockClient.streaming((request, _) async {
+        calls++;
+        if (calls == 1) {
+          final abortable = request as http.AbortableRequest;
+          unawaited(
+            abortable.abortTrigger!.then((_) {
+              firstRequestAborted.complete();
+            }),
+          );
+          await firstRequestAborted.future;
+          throw http.RequestAbortedException(request.url);
+        }
+
+        expect(firstRequestAborted.isCompleted, isTrue);
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('{"ok": true}')),
+          200,
+        );
+      });
+      final http_ = EspnHttp(
+        client,
+        timeout: const Duration(milliseconds: 10),
+        retryDelay: Duration.zero,
+      );
+
+      expect(await http_.getJson('https://example.test/x'), {'ok': true});
+      expect(calls, 2);
+      expect(firstRequestAborted.isCompleted, isTrue);
+    });
+
     test('a 404 is not retried', () async {
       var calls = 0;
       final http_ = EspnHttp(
